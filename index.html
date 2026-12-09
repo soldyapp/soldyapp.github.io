@@ -11,12 +11,13 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Soldy — Gestão Financeira</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.6.0/dist/tabler-icons.min.css">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="lib/inter.css">
+<link rel="stylesheet" href="lib/tabler-icons.min.css">
+<script src="lib/supabase.js"></script>
+<script src="lib/chart.umd.js"></script>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/jspdf.plugin.autotable.min.js"></script>
 <style>
   :root {
     --surface-0: #f4f3ef;
@@ -217,6 +218,15 @@
     .rcgrid { grid-template-columns: 1fr 1fr; }
     .cgrid { grid-template-columns: repeat(4, 1fr); }
   }
+  /* Janelas de aviso e confirmação (substituem alert/confirm) */
+  .sd-ov { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 99999; }
+  .sd-box { background: var(--surface-1); color: var(--text-primary); border: 0.5px solid var(--border-strong); border-radius: 14px; padding: 22px 20px 16px; width: 100%; max-width: 360px; box-shadow: 0 12px 40px rgba(0,0,0,0.35); }
+  .sd-msg { font-size: 14px; line-height: 1.5; white-space: pre-line; margin-bottom: 18px; word-break: break-word; }
+  .sd-btns { display: flex; gap: 8px; justify-content: flex-end; }
+  .sd-btn { font: inherit; font-size: 13px; font-weight: 500; padding: 9px 18px; border-radius: 8px; border: 0.5px solid var(--border-strong); background: var(--surface-2); color: var(--text-primary); cursor: pointer; min-height: 40px; }
+  .sd-btn.ok { background: var(--purple); border-color: var(--purple); color: #fff; }
+  .sd-btn.perigo { background: var(--red); border-color: var(--red); color: #fff; }
+  .sd-btn:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 </style>
 </head>
 <!-- SOLDY v4.0 - Gestão Financeira com Supabase SDK -->
@@ -329,6 +339,7 @@
   <div class="ni" data-sec="carteiras" onclick="nav('carteiras',this)"><i class="ti ti-wallet"></i> Carteiras</div>
   <div class="sb-sep" style="margin-top:8px"></div>
   <div class="sb-sep" style="margin-top:8px"></div>
+  <div class="ni" onclick="exportarPDF()" style="color:rgba(255,255,255,0.35);font-size:11px"><i class="ti ti-file-type-pdf" style="font-size:14px"></i> Exportar PDF</div>
   <div class="ni" onclick="exportarExcel()" style="color:rgba(255,255,255,0.35);font-size:11px"><i class="ti ti-file-spreadsheet" style="font-size:14px"></i> Exportar Excel</div>
   <div style="padding:6px 16px 0"><span class="tst" id="tExport"></span></div>
   <div class="sb-sep"></div>
@@ -518,6 +529,7 @@
 
   <!-- RELATÓRIO -->
   <div class="sec" id="s-rel">
+    <div class="btn-row" style="margin-bottom:12px"><button class="bgr" onclick="exportarPDF()"><i class="ti ti-file-type-pdf"></i> Baixar relatório em PDF</button></div>
     <div class="g2">
       <!-- 1. GASTOS FIXOS -->
       <div class="card w2">
@@ -660,6 +672,48 @@ function esc(s){
   return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function LK(nome){ return 'soldy_'+nome+'_'+_uid; }
+
+// ── Janelas próprias (no lugar de alert / confirm) ──
+function _dialogo(msg, o){
+  return new Promise(res=>{
+    const ant = document.activeElement;
+    const ov = document.createElement('div');
+    ov.className = 'sd-ov';
+    ov.innerHTML = '<div class="sd-box" role="dialog" aria-modal="true" aria-labelledby="sdMsg"><div class="sd-msg" id="sdMsg"></div><div class="sd-btns"></div></div>';
+    ov.querySelector('.sd-msg').textContent = msg;
+    const caixa = ov.querySelector('.sd-btns');
+    let fim = false;
+    const fechar = v => {
+      if(fim) return; fim = true;
+      document.removeEventListener('keydown', tecla, true);
+      ov.remove();
+      if(ant && ant.focus) try{ ant.focus(); }catch(e){}
+      res(v);
+    };
+    const tecla = e => { if(e.key==='Escape'){ e.preventDefault(); fechar(false); } };
+    let btnOk, btnCancel;
+    if(o.cancel){
+      btnCancel = document.createElement('button');
+      btnCancel.className = 'sd-btn'; btnCancel.type = 'button'; btnCancel.textContent = 'Cancelar';
+      btnCancel.onclick = () => fechar(false);
+      caixa.appendChild(btnCancel);
+    }
+    btnOk = document.createElement('button');
+    btnOk.className = 'sd-btn ' + (o.perigo ? 'perigo' : 'ok'); btnOk.type = 'button';
+    btnOk.textContent = o.ok || 'OK';
+    btnOk.onclick = () => fechar(true);
+    caixa.appendChild(btnOk);
+    ov.addEventListener('mousedown', e => { if(e.target===ov) fechar(false); });
+    document.addEventListener('keydown', tecla, true);
+    document.body.appendChild(ov);
+    (o.perigo && btnCancel ? btnCancel : btnOk).focus();
+  });
+}
+function confirmar(msg, textoOk){
+  return _dialogo(msg, {cancel:true, ok:textoOk||'Confirmar', perigo:/^remover|^apagar|^limpar/i.test(textoOk||msg)});
+}
+function avisar(msg){ return _dialogo(msg, {cancel:false, ok:'OK'}); }
+
 function getSupa(){
   if(!_supa && window.supabase) _supa = window.supabase.createClient(SUPA_URL, SUPA_KEY);
   return _supa;
@@ -721,11 +775,11 @@ async function sdCriarConta(){
 
 async function sdEsqueciSenha(){
   var email=document.getElementById('loginEmail').value.trim();
-  if(!email){alert('Digite seu e-mail no campo acima primeiro.');return;}
+  if(!email){await avisar('Digite seu e-mail no campo acima primeiro.');return;}
   const supa=getSupa();
   const {error}=await supa.auth.resetPasswordForEmail(email);
-  if(!error){alert('✅ E-mail de recuperação enviado para '+email+'!\nVerifique sua caixa de entrada.');}
-  else{alert('❌ Não foi possível enviar. Verifique o endereço digitado.');}
+  if(!error){await avisar('✅ E-mail de recuperação enviado para '+email+'!\nVerifique sua caixa de entrada.');}
+  else{await avisar('❌ Não foi possível enviar. Verifique o endereço digitado.');}
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1358,13 +1412,13 @@ function importarDados(event){
   const file = event.target.files[0];
   if(!file) return;
   const reader = new FileReader();
-  reader.onload = function(e){
+  reader.onload = async function(e){
     try {
       const dados = JSON.parse(e.target.result);
       if(!dados.versao || !dados.lancs){
         toast('tBackup', 'Arquivo inválido!', true); return;
       }
-      if(!confirm(`Carregar backup de ${dados.data ? new Date(dados.data).toLocaleDateString('pt-BR') : 'data desconhecida'}?\n\nIsso vai substituir todos os dados atuais.`)) return;
+      if(!await confirmar(`Carregar backup de ${dados.data ? new Date(dados.data).toLocaleDateString('pt-BR') : 'data desconhecida'}?\n\nIsso vai substituir todos os dados atuais.`, 'Carregar backup')) return;
       lancs  = dados.lancs  || [];
       recs   = dados.recs   || {};
       lims   = dados.lims   || lims;
@@ -1385,8 +1439,127 @@ function importarDados(event){
 // ─────────────────────────────────────────────────────────────
 
 // ── EXPORTAÇÃO EXCEL ─────────────────────────────────────────
+// ── Relatório em PDF ──
+function gerarPDF(){
+  const { jsPDF } = window.jspdf;
+  const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const roxo = [108,79,214], claro = [238,237,254], cinza = [82,81,78];
+  const brl = v => 'R$ ' + Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const dataBR = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s||''); return m ? m[3]+'/'+m[2]+'/'+m[1] : '-'; };
+  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const mx = 40;
+
+  // Cabeçalho
+  doc.setFillColor(...roxo); doc.rect(0,0,W,74,'F');
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(22);
+  doc.text('Soldy', mx, 36);
+  doc.setFont('helvetica','normal'); doc.setFontSize(12);
+  doc.text('Relatório financeiro - '+MESES[cM]+' de '+cA, mx, 56);
+  doc.setFontSize(9);
+  doc.text('Gerado em '+new Date().toLocaleDateString('pt-BR'), W-mx, 56, {align:'right'});
+  doc.setTextColor(0,0,0);
+
+  let y = 100;
+  const titulo = txt => {
+    if(y > H-120){ doc.addPage(); y = 50; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor(...roxo);
+    doc.text(txt, mx, y); doc.setTextColor(0,0,0); y += 8;
+  };
+  const tabela = (cabecalho, linhas, extra) => {
+    doc.autoTable(Object.assign({
+      startY: y, head:[cabecalho], body: linhas, theme:'striped', margin:{left:mx,right:mx},
+      styles:{font:'helvetica', fontSize:9, cellPadding:5, textColor:[30,30,30]},
+      headStyles:{fillColor:roxo, textColor:255, fontStyle:'bold'},
+      alternateRowStyles:{fillColor:[248,247,252]}
+    }, extra||{}, {
+      didParseCell: d => {
+        const cs = ((extra&&extra.columnStyles)||{})[d.column.index];
+        if(d.section==='head' && cs && cs.halign) d.cell.styles.halign = cs.halign;
+        if(extra && extra.didParseCell) extra.didParseCell(d);
+      }
+    }));
+    y = doc.lastAutoTable.finalY + 26;
+  };
+
+  // 1. Resumo do mês
+  const receita = getRecTotal(cM);
+  const despesas = lancs.filter(l=>l.mes===cM&&l.ano===cA&&l.tipo==='Despesa').reduce((a,l)=>a+l.val,0);
+  const saldo = receita - despesas;
+  const taxa = receita>0 ? Math.round(saldo/receita*100)+'%' : '-';
+  titulo('Resumo do mês');
+  tabela(['Indicador','Valor'], [
+    ['Receita', brl(receita)], ['Despesas', brl(despesas)], ['Saldo', brl(saldo)], ['Taxa de poupança', taxa]
+  ], {columnStyles:{1:{halign:'right'}}});
+
+  // 2. Categorias
+  const ct = catTotals(cM, cA);
+  titulo('Gastos por categoria');
+  tabela(['Categoria','Gasto','Limite','Uso','Situação'], CK.map(c=>{
+    const r = ct[c]||0, l = lims[c]||0, p = l>0 ? Math.round(r/l*100) : 0;
+    return [c, brl(r), brl(l), (l>0?p+'%':'-'), l>0 ? (r>l?'Excedido':p>=85?'Atenção':'OK') : '-'];
+  }), {columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}}});
+
+  // 3. Lançamentos do mês
+  const doMes = lancs.filter(l=>l.mes===cM&&l.ano===cA)
+    .sort((a,b)=> String(a.data||'').localeCompare(String(b.data||'')) || (a.id>b.id?1:-1));
+  titulo('Lançamentos do mês');
+  if(doMes.length){
+    tabela(['Data','Descrição','Categoria','Tipo','Valor'],
+      doMes.map(l=>[dataBR(l.data), String(l.desc||''), String(l.cat||''), String(l.tipo||''), brl(l.val)]),
+      {columnStyles:{4:{halign:'right'}}});
+  } else {
+    doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...cinza);
+    doc.text('Nenhum lançamento neste mês.', mx, y+14); doc.setTextColor(0,0,0); y += 40;
+  }
+
+  // 4. Resumo anual
+  titulo('Resumo anual - '+cA);
+  let totR = 0, totD = 0;
+  const anual = MS.map((m,i)=>{
+    const r = getRecTotal(i);
+    const d = lancs.filter(l=>l.mes===i&&l.ano===cA&&l.tipo==='Despesa').reduce((a,l)=>a+l.val,0);
+    totR += r; totD += d;
+    return [MESES[i], brl(r), brl(d), brl(r-d), r>0 ? Math.round((r-d)/r*100)+'%' : '-'];
+  });
+  anual.push(['TOTAL', brl(totR), brl(totD), brl(totR-totD), totR>0 ? Math.round((totR-totD)/totR*100)+'%' : '-']);
+  tabela(['Mês','Receita','Despesas','Saldo','Poupança'], anual, {
+    columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'}},
+    didParseCell: d => { if(d.row.index===anual.length-1 && d.section==='body'){ d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=claro; } }
+  });
+
+  // 5. Metas
+  if(metas.length){
+    titulo('Metas');
+    tabela(['Meta','Valor atual','Meta','Progresso'], metas.map(m=>[
+      String(m.n||''), brl(m.atual), brl(m.meta), (m.meta>0 ? Math.round(m.atual/m.meta*100) : 0)+'%'
+    ]), {columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}}});
+  }
+
+  // Rodapé com número da página
+  const n = doc.getNumberOfPages();
+  for(let i=1;i<=n;i++){
+    doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(137,135,129);
+    doc.text('Soldy - Gestão Financeira', mx, H-22);
+    doc.text('Página '+i+' de '+n, W-mx, H-22, {align:'right'});
+  }
+  return doc;
+}
+
+function exportarPDF(){
+  if(!(window.jspdf && window.jspdf.jsPDF)){ avisar('Biblioteca de PDF não carregada. Atualize a página e tente de novo.'); return; }
+  try {
+    const doc = gerarPDF();
+    doc.save('Soldy_Relatorio_'+MS[cM]+'_'+cA+'.pdf');
+    toast('tExport', 'PDF exportado!');
+  } catch(e){
+    console.error('Erro ao gerar PDF:', e);
+    avisar('Não foi possível gerar o PDF. Tente de novo.');
+  }
+}
+
 function exportarExcel(){
-  if(typeof XLSX === 'undefined'){ alert('Biblioteca de exportação não carregada. Verifique sua conexão.'); return; }
+  if(typeof XLSX === 'undefined'){ avisar('Biblioteca de exportação não carregada. Atualize a página e tente de novo.'); return; }
 
   const wb = XLSX.utils.book_new();
   const moeda = v => Math.round(v*100)/100;
@@ -1495,8 +1668,8 @@ function carregar(){
   } catch(e){ console.warn('Erro ao carregar:', e); return false; }
 }
 
-function limparDados(){
-  if(!confirm('Limpar a cópia salva neste aparelho? Seus dados na nuvem NÃO serão apagados.')) return;
+async function limparDados(){
+  if(!await confirmar('Limpar a cópia salva neste aparelho? Seus dados na nuvem NÃO serão apagados.', 'Limpar')) return;
   Object.keys(localStorage).filter(k=>k.startsWith('soldy_')||k.startsWith('talao_')).forEach(k=>localStorage.removeItem(k));
   location.reload();
 }
@@ -1666,8 +1839,8 @@ function addMeioPag(){
   renderPgChips();
 }
 
-function removeMeioPag(id){
-  if(!confirm('Remover este meio de pagamento?')) return;
+async function removeMeioPag(id){
+  if(!await confirmar('Remover este meio de pagamento?', 'Remover')) return;
   meiosPag = meiosPag.filter(p=>p.id!==id);
   if(selPg===id) selPg=null;
   salvarMeiosPag();
@@ -1794,8 +1967,8 @@ function addFixo(){
   renderFixos();
 }
 
-function removeFixo(id){
-  if(!confirm('Remover este gasto fixo?')) return;
+async function removeFixo(id){
+  if(!await confirmar('Remover este gasto fixo?', 'Remover')) return;
   fixos = fixos.filter(f=>f.id!==id);
   salvarNoSupabase();
   salvar();
@@ -1867,8 +2040,8 @@ function addMeta(){
   renderMetasEditor();
 }
 
-function removeMeta(i){
-  if(!confirm('Remover esta meta?')) return;
+async function removeMeta(i){
+  if(!await confirmar('Remover esta meta?', 'Remover')) return;
   metas.splice(i,1);
   renderMetasEditor();
 }
@@ -2023,7 +2196,7 @@ async function abrirApp(){
           atualizarStatus(`⚠ Banco tem ${lancs.length} lançamento(s). localStorage tem ${backupLancs.length}. Clique para recuperar →`, '#e34948');
           document.getElementById('saveMsg').style.cursor='pointer';
           document.getElementById('saveMsg').onclick = async function(){
-            if(!confirm(`Recuperar ${backupLancs.length} lançamentos do backup local e enviar para o banco?`)) return;
+            if(!await confirmar(`Recuperar ${backupLancs.length} lançamentos do backup local e enviar para o banco?`, 'Recuperar')) return;
             lancs = backupLancs.map(l=>({...l, mes:parseInt(l.mes), ano:parseInt(l.ano)}));
             await salvarNoSupabase();
             salvar();
